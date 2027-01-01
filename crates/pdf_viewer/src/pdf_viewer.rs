@@ -4,6 +4,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use anyhow::Result;
@@ -29,6 +30,8 @@ const PAGE_MARGIN: f32 = 16.0;
 const CACHE_RADIUS: usize = 6;
 const LINE_SCROLL: f32 = 60.0;
 const DEFAULT_ASPECT: f32 = 1.0 / 1.414;
+/// While zooming, pages are stretched; they render sharp once the size holds still this long.
+const SETTLE_DELAY: Duration = Duration::from_millis(150);
 
 pub fn init(cx: &mut App) {
     workspace::register_project_item::<PdfView>(cx);
@@ -97,6 +100,11 @@ pub struct PdfView {
     zoom: f32,
     /// Page width in device pixels that `cache` was rendered for.
     cache_width_px: u32,
+    /// Page width in device pixels that the list was last laid out for.
+    layout_width_px: u32,
+    /// Fires once the width stops changing, to render pages at the new size.
+    settle_task: Option<Task<()>>,
+    settled: bool,
     /// Rendered pages by 0-based index.
     cache: HashMap<usize, CachedPage>,
     /// Width / height of each page seen so far; unseen pages borrow page 1's.
@@ -128,6 +136,9 @@ impl PdfView {
             page_count,
             zoom: 1.0,
             cache_width_px: 0,
+            layout_width_px: 0,
+            settle_task: None,
+            settled: false,
             cache: HashMap::default(),
             aspects: HashMap::default(),
             list_state,
@@ -190,9 +201,6 @@ impl PdfView {
         for image in dropped {
             window.drop_image(image).log_err();
         }
-        if resized {
-            self.list_state.remeasure();
-        }
     }
 
     // shortcut: renders on the UI thread (a few ms per page, tens for heavy ones); move to a background task if it stutters.
@@ -232,7 +240,7 @@ impl PdfView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let width = self.page_width(window);
-        self.render_page(ix, (width * window.scale_factor()) as u32);
+        self.render_page(ix, self.cache_width_px);
         let height = width / self.aspect(ix);
         let page = match self.cache.get(&ix) {
             Some(CachedPage::Image(image)) => img(ImageSource::Render(image.clone()))
@@ -373,7 +381,30 @@ fn rgb24_to_render_image(rgb: &[u8], width: u32, height: u32) -> Arc<RenderImage
 impl Render for PdfView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = self.page_width(window);
-        self.trim_cache((width * window.scale_factor()) as u32, window);
+        let width_px = (width * window.scale_factor()) as u32;
+        let resized = width_px != self.layout_width_px;
+        if resized {
+            self.layout_width_px = width_px;
+            self.list_state.remeasure();
+        }
+        if self.cache_width_px == 0 || self.settled {
+            self.settled = false;
+            self.trim_cache(width_px, window);
+        } else {
+            // Replacing the task restarts the delay: render sharp only when the size holds still.
+            if resized && width_px != self.cache_width_px {
+                self.settle_task = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(SETTLE_DELAY).await;
+                    this.update(cx, |this, cx| {
+                        this.settle_task = None;
+                        this.settled = true;
+                        cx.notify();
+                    })
+                    .ok();
+                }));
+            }
+            self.trim_cache(self.cache_width_px, window);
+        }
 
         let body = if let Some(error) = &self.open_error {
             div()

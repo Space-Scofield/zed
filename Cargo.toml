@@ -937,8 +937,9 @@ debug = "full"
 debug = "full"
 
 [profile.dev.package]
-# The Jina PDF engine is unusably slow unoptimized.
+# The Jina PDF engine and the viewer's per-pixel conversion are unusably slow unoptimized.
 zpdf = { opt-level = 3 }
+pdf_viewer = { opt-level = 3 }
 # proc-macros start
 gpui-macros = { opt-level = 3 }
 gpui_derive_refineable = { opt-level = 3 }
