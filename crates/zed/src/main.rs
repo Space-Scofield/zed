@@ -718,6 +718,8 @@ fn main() {
 
         editor::init(cx);
         image_viewer::init(cx);
+        // After image_viewer: the last registered item type gets the first chance at a path.
+        pdf_viewer::init(cx);
         repl::notebook::init(cx);
         diagnostics::init(cx);
 
