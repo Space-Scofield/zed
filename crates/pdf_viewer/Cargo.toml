@@ -20,4 +20,4 @@ project.workspace = true
 ui.workspace = true
 util.workspace = true
 workspace.workspace = true
-zpdf = { git = "https://github.com/Space-Scofield/Jina", tag = "v0.1.0" }
+zpdf = { git = "https://github.com/Space-Scofield/Jina", tag = "v0.1.1" }

@@ -23813,7 +23813,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 [[package]]
 name = "zpdf"
 version = "0.1.0"
-source = "git+https://github.com/Space-Scofield/Jina?tag=v0.1.0#ced4fca6435be65e2d3c6ea20eccd5bc05e42ba2"
+source = "git+https://github.com/Space-Scofield/Jina?tag=v0.1.1#2def82bd3f2b57cd9368ea4c5d0aebb490a99952"
 
 [[package]]
 name = "zruntime"
