@@ -9,9 +9,10 @@ use std::{
 
 use anyhow::Result;
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, ImageSource,
-    KeyDownEvent, ListAlignment, ListOffset, ListScrollEvent, ListState, PinchEvent, RenderImage,
-    ScrollEvent, ScrollHandle, SharedString, Task, Window, img, list, px,
+    AnyElement, App, Context, DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable,
+    ImageSource, KeyDownEvent, ListAlignment, ListOffset, ListScrollEvent, ListState, PinchEvent,
+    Point, RenderImage, ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Task, Window, canvas,
+    img, list, point, px,
 };
 use project::{Project, ProjectEntryId, ProjectPath};
 use ui::{Tooltip, prelude::*};
@@ -112,7 +113,46 @@ pub struct PdfView {
     list_state: ListState,
     /// Tracks the pane's bounds, to fit pages to its width, and scrolls horizontally when zoomed in.
     hscroll: ScrollHandle,
+    /// Lines per mouse-wheel notch, from the desktop settings.
+    wheel_lines: f32,
     focus_handle: FocusHandle,
+}
+
+/// gpui turns one wheel notch into this many lines, whatever the desktop says.
+const GPUI_WHEEL_LINES: f32 = 3.0;
+
+/// KDE's "lines per wheel notch" (`WheelScrollLines` in `kdeglobals`); 3 elsewhere.
+fn desktop_wheel_lines() -> f32 {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
+    config
+        .and_then(|dir| std::fs::read_to_string(dir.join("kdeglobals")).ok())
+        .and_then(|text| parse_wheel_lines(&text))
+        .unwrap_or(GPUI_WHEEL_LINES)
+}
+
+fn parse_wheel_lines(kdeglobals: &str) -> Option<f32> {
+    kdeglobals
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("WheelScrollLines="))
+        .and_then(|value| value.trim().parse::<f32>().ok())
+        .filter(|lines| *lines > 0.0)
+}
+
+/// Scroll distance as the desktop would apply it, undoing gpui's own scaling.
+fn desktop_scroll_delta(delta: ScrollDelta, wheel_lines: f32, line_height: f32) -> Point<f32> {
+    match delta {
+        // shortcut: gpui's Linux backends triple touchpad deltas; divide back so the system speed applies as in other apps. Drop this if gpui stops doing it.
+        ScrollDelta::Pixels(p) if cfg!(target_os = "linux") => {
+            point(f32::from(p.x) / 3.0, f32::from(p.y) / 3.0)
+        }
+        ScrollDelta::Pixels(p) => point(f32::from(p.x), f32::from(p.y)),
+        ScrollDelta::Lines(l) => {
+            let scale = wheel_lines / GPUI_WHEEL_LINES * line_height;
+            point(l.x * scale, l.y * scale)
+        }
+    }
 }
 
 impl PdfView {
@@ -143,6 +183,7 @@ impl PdfView {
             aspects: HashMap::default(),
             list_state,
             hscroll: ScrollHandle::new(),
+            wheel_lines: desktop_wheel_lines(),
             focus_handle: cx.focus_handle(),
         }
     }
@@ -286,22 +327,51 @@ impl PdfView {
         cx.stop_propagation();
     }
 
+    /// Handles every wheel and touchpad scroll over the pages, before the list sees it.
     fn handle_scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // Ctrl + wheel zooms; a plain wheel scrolls (handled by the list and the horizontal scroller).
-        if !(event.modifiers.control || event.modifiers.platform) {
+        let line_height = f32::from(window.line_height());
+        let delta = desktop_scroll_delta(event.delta, self.wheel_lines, line_height);
+        if event.modifiers.control || event.modifiers.platform {
+            if delta.y > 0.0 {
+                self.set_zoom(self.zoom * ZOOM_STEP, cx);
+            } else if delta.y < 0.0 {
+                self.set_zoom(self.zoom / ZOOM_STEP, cx);
+            }
             return;
         }
-        let dy = f32::from(event.delta.pixel_delta(window.line_height()).y);
-        if dy > 0.0 {
-            self.set_zoom(self.zoom * ZOOM_STEP, cx);
-        } else if dy < 0.0 {
-            self.set_zoom(self.zoom / ZOOM_STEP, cx);
+        self.list_state.scroll_by(px(-delta.y));
+        if delta.x != 0.0 {
+            let offset = self.hscroll.offset();
+            let max = self.hscroll.max_offset();
+            let x = (f32::from(offset.x) + delta.x).clamp(-f32::from(max.x), 0.0);
+            self.hscroll.set_offset(point(px(x), offset.y));
         }
-        cx.stop_propagation();
+        cx.notify();
     }
 
     fn handle_pinch(&mut self, event: &PinchEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.set_zoom(self.zoom * (1.0 + event.delta), cx);
+    }
+
+    /// Takes scroll events over the pages in the capture phase, so the list never applies gpui's scaling.
+    fn scroll_interceptor(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture || !bounds.contains(&event.position) {
+                        return;
+                    }
+                    if let Some(view) = view.upgrade() {
+                        view.update(cx, |this, cx| this.handle_scroll(event, window, cx));
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
     }
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -431,12 +501,19 @@ impl Render for PdfView {
             .track_focus(&self.focus_handle)
             .key_context("PdfViewer")
             .on_key_down(cx.listener(Self::handle_key_down))
-            .on_scroll(cx.listener(Self::handle_scroll))
             .on_pinch(cx.listener(Self::handle_pinch))
             .size_full()
             .bg(cx.theme().colors().editor_background)
             .child(self.render_toolbar(cx))
-            .child(div().flex_1().min_h_0().w_full().child(body))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(body)
+                    .child(self.scroll_interceptor(cx)),
+            )
     }
 }
 
@@ -508,6 +585,27 @@ mod tests {
         assert!(is_pdf(Path::new("/a/B.PDF")));
         assert!(!is_pdf(Path::new("/a/b.png")));
         assert!(!is_pdf(Path::new("/a/pdf")));
+    }
+
+    #[test]
+    fn reads_kde_wheel_lines() {
+        assert_eq!(parse_wheel_lines("[KDE]\nWheelScrollLines=8\n"), Some(8.0));
+        assert_eq!(parse_wheel_lines("[KDE]\nfoo=1\n"), None);
+        assert_eq!(parse_wheel_lines("WheelScrollLines=0\n"), None);
+    }
+
+    #[test]
+    fn scales_scroll_like_the_desktop() {
+        // A wheel notch arrives as 3 lines; with 8 desktop lines of 20 px it scrolls 160 px.
+        let wheel = desktop_scroll_delta(ScrollDelta::Lines(point(0.0, 3.0)), 8.0, 20.0);
+        assert_eq!(wheel, point(0.0, 160.0));
+        let touch = desktop_scroll_delta(ScrollDelta::Pixels(point(px(0.), px(30.))), 8.0, 20.0);
+        let expected = if cfg!(target_os = "linux") {
+            10.0
+        } else {
+            30.0
+        };
+        assert_eq!(touch, point(0.0, expected));
     }
 
     #[test]
