@@ -120,6 +120,11 @@
     // The unit for image file sizes: "binary" (KiB, MiB) or decimal (KB, MB)
     "unit": "binary",
   },
+  // PDF viewer settings
+  "pdf_viewer": {
+    // Multiplier for wheel and touchpad scroll speed over PDF pages.
+    "scroll_sensitivity": 1.0,
+  },
   // Markdown preview settings
   "markdown_preview": {
     // The default font size for the markdown preview. Falls back to the UI font size if unset.
