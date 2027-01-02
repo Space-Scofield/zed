@@ -361,7 +361,10 @@ impl PdfView {
             return;
         }
         // A floor keeps a mistyped 0 from freezing the view.
-        let delta = delta * PdfViewerSettings::get_global(cx).scroll_sensitivity.max(0.01);
+        let delta = delta
+            * PdfViewerSettings::get_global(cx)
+                .scroll_sensitivity
+                .max(0.01);
         self.list_state.scroll_by(px(-delta.y));
         if delta.x != 0.0 {
             let offset = self.hscroll.offset();

@@ -11191,8 +11191,10 @@ fn language_settings_data() -> Box<[SettingsPageItem]> {
                             .and_then(|pdf_viewer| pdf_viewer.scroll_sensitivity.as_ref())
                     },
                     write: |settings_content, value, _| {
-                        settings_content.pdf_viewer.get_or_insert_default().scroll_sensitivity =
-                            value;
+                        settings_content
+                            .pdf_viewer
+                            .get_or_insert_default()
+                            .scroll_sensitivity = value;
                     },
                 }),
                 metadata: None,
