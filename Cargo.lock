@@ -13307,6 +13307,7 @@ dependencies = [
  "gpui",
  "image",
  "project",
+ "settings",
  "ui",
  "util",
  "workspace",

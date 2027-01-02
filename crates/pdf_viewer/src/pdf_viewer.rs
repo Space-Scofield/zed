@@ -15,6 +15,7 @@ use gpui::{
     img, list, point, px,
 };
 use project::{Project, ProjectEntryId, ProjectPath};
+use settings::{RegisterSetting, Settings};
 use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 use workspace::item::{Item, ItemBufferKind, ProjectItem};
@@ -33,6 +34,26 @@ const LINE_SCROLL: f32 = 60.0;
 const DEFAULT_ASPECT: f32 = 1.0 / 1.414;
 /// While zooming, pages are stretched; they render sharp once the size holds still this long.
 const SETTLE_DELAY: Duration = Duration::from_millis(150);
+
+/// The settings for the PDF viewer.
+#[derive(Clone, Debug, Default, RegisterSetting)]
+pub struct PdfViewerSettings {
+    /// Multiplier for wheel and touchpad scroll speed over PDF pages.
+    pub scroll_sensitivity: f32,
+}
+
+impl Settings for PdfViewerSettings {
+    fn from_settings(content: &settings::SettingsContent) -> Self {
+        Self {
+            scroll_sensitivity: content
+                .pdf_viewer
+                .clone()
+                .unwrap()
+                .scroll_sensitivity
+                .unwrap(),
+        }
+    }
+}
 
 pub fn init(cx: &mut App) {
     workspace::register_project_item::<PdfView>(cx);
@@ -339,6 +360,8 @@ impl PdfView {
             }
             return;
         }
+        // A floor keeps a mistyped 0 from freezing the view.
+        let delta = delta * PdfViewerSettings::get_global(cx).scroll_sensitivity.max(0.01);
         self.list_state.scroll_by(px(-delta.y));
         if delta.x != 0.0 {
             let offset = self.hscroll.offset();

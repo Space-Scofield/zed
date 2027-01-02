@@ -17,6 +17,7 @@ anyhow.workspace = true
 gpui.workspace = true
 image.workspace = true
 project.workspace = true
+settings.workspace = true
 ui.workspace = true
 util.workspace = true
 workspace.workspace = true
